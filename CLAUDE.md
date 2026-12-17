@@ -20,7 +20,7 @@ hook reports it missing, a UserPromptSubmit hook **blocks every prompt** until t
 - Docs-only edits go **directly to `main`**; workflow/action changes go through branch + PR, then a `vX.Y.Z` release.
 - Every issue **and** every PR goes on Project Board #6 with Status + Roadmap-Phase (board calls run
   without the `GH_TOKEN=` wrapper).
-- Issues/PRs in English; PR body with `## Summary`, a `## Test plan` checklist and `Closes #<issue>`.
+- Issues in German (since 2026-12-17), PRs in English; PR body with `## Summary`, a `## Test plan` checklist and `Closes #<issue>`.
 - `.claude/HANDOVER.md`: ≤ 150 lines, only open items, staged in the same commit as the change.
 
 Everything below is specific to **workflow-base**.
