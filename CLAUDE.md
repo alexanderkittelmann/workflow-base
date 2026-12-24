@@ -34,7 +34,7 @@ Everything below is specific to **workflow-base**.
 | `.github/workflows/build-java-maven-snapshot-docker.yml` | PR + `push:main` build: `mvn clean package verify`, self-hosted SonarQube scan, snapshot image | hotstox-backend `build-snapshot.yml` (+ other Java repos) |
 | `.github/workflows/build-java-maven-release-docker.yml` | `release: created` build: `release:prepare/perform`, release image | hotstox-backend `build-release.yml` |
 | `.github/actions/sonar-pr-new-issues/` | Composite action: fail a PR on SonarQube issues on changed lines (Node, `check.mjs`) | hotstox-backend, hotstox-frontend |
-| `.github/workflows/ci.yml` | This repo's own CI: `node --test .github/actions/*/*.test.mjs` + YAML parse of every `action.yml` / workflow | -- |
+| `.github/workflows/ci.yml` | This repo's own CI: `node --test .github/actions/*/*.test.mjs` + YAML parse of every `action.yml` / workflow + SHA-pin check (`.github/scripts/check_action_pins.py`) | -- |
 | `.github/actions/sonar-gate-tracking-issue/` | Composite action: one open issue while the `main` quality gate is red (Node, `track.mjs`) | hotstox-backend, hotstox-frontend |
 | `.github/actions/release-sanity/` | Composite action: refuse a version that is not `X.Y.Z` or not higher than the latest release / an explicit `compare-to`; `require-release` also demands a published Release (Node, `sanity.mjs`, workflow-base#43) | release / prod-bump workflows |
 
@@ -74,6 +74,10 @@ Everything below is specific to **workflow-base**.
 
 ## Conventions
 
+- **Every third-party `uses:` in `.github/` is a full commit SHA + `# vX.Y.Z`** (workflow-base#46; `ci.yml` fails on a
+  tag or branch, only local `./` paths are exempt). The comment must name the version the SHA really is:
+  Dependabot leaves a wrong one (`# v6` on a v7 SHA) untouched when it bumps the SHA. Resolve a tag with
+  `git ls-remote --tags https://github.com/<owner>/<repo>` (annotated tag: take the `^{}` line).
 - Self-hosted build runner: `node`, `mvn`, `docker` are on PATH; **no `jq`** (parse JSON in Node).
 - Comments in workflows explain the *why* (outages, runner quirks); keep that density.
 

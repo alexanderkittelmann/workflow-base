@@ -99,7 +99,7 @@ jobs:
     outputs:
       sonar_pr_project_key: ${{ steps.sonar-pr.outputs.key }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Decides once whether this run does the PR scan (workflow-base#28); every
       # PR-scan step below gates on the key being non-empty. Fork PRs and
@@ -161,7 +161,7 @@ jobs:
           esac
 
       - name: Set up JDK ${{ inputs.java-version }}
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ inputs.java-version }}
           distribution: 'temurin'
@@ -183,14 +183,14 @@ jobs:
       # save worked but the restore never fired in time.)
       - name: Cache SonarQube packages
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]') || steps.sonar-pr.outputs.key != ''
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
       - name: maven-settings
-        uses: s4u/maven-settings-action@v4.1.0
+        uses: s4u/maven-settings-action@4cfd36368400327fd45dcb28f190ae7b85533deb # v4.1.0
         with:
           servers: |
             [{
@@ -351,7 +351,7 @@ jobs:
         # Self-cleaning: creates a multi-arch-capable builder AND removes it in
         # its post-step, so the self-hosted runner doesn't accumulate orphaned
         # `docker buildx create --use` builders (infra#180 / workflow-base#10).
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # Empty (and therefore inert) unless the caller opted in via
           # `docker_registry` -- see the auth step above.
