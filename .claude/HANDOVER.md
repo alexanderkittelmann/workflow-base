@@ -5,8 +5,10 @@ Read at session start, update at session end. Format + rules: `docs/HotStox/CLAU
 
 ---
 
-## In flight — checked 2026-10-04 against GitHub
+## In flight — checked 2026-12-24 against GitHub
 
-**No open PRs.** Latest release in use by the callers: v2.2.1 (gate tracking action, PR #32 fixed the v2.2.0
-`action.yml` YAML). Open issues: Renovate dashboard #23 and **#1** "Add base workflow for java" (from 2025; the
-Java workflows exist, so it is probably done — confirm with the owner and close).
+- **workflow-base#46** (branch `claude/46-pin-actions`): all actions SHA-pinned + CI check. **Next:** merge, release,
+  then bump the pins in hotstox-backend + hotstox-frontend (they are on v2.3.0).
+- **PR #45** (Dependabot, setup-node 7.2.0): bumps the SHA in `ci.yml` but leaves its wrong comment `# v6`. **Next:**
+  after it is merged, correct the comment to `# v7.2.0`.
+- **#1** "Add base workflow for java" (2025): the Java workflows exist, probably done; confirm with the owner and close.

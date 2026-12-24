@@ -16,7 +16,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
         with:
@@ -43,3 +43,11 @@ jobs:
                   print(f"::error file={path}::{e}".replace("\n", " "))
           sys.exit(1 if failed else 0)
           EOF
+
+      # A movable tag inside a reusable workflow undoes the SHA pin of every caller (workflow-base#46).
+      # PyYAML is there: the step above installs it when it is missing.
+      - name: Every action is pinned to a commit SHA
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m unittest discover -s .github/scripts
+          python3 .github/scripts/check_action_pins.py
