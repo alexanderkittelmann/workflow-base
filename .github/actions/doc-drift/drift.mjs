@@ -22,6 +22,7 @@ export const DEFAULT_EXCLUDE = ['**/audits/**', '**/archive/**', '**/handover/**
 const CODE = /\.(java|kt|ts|js|mjs|cjs|svelte|py|sh|sql|xml|ya?ml|json|properties|html|css|toml|conf|tf)$/i;
 const FILE_EXT = /\.(java|kt|ts|js|mjs|cjs|svelte|py|sh|ps1|sql|xml|ya?ml|json|properties|html|css|toml|md|tf|pdf)$/i;
 const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
+const COMMON_DIR = /^(docs?|api|app|apps|src|scripts|config)$/;
 const MAX_FILE_BYTES = 2_000_000;
 
 // Wording that marks a line as history, plan or counter-example, English and German.
@@ -297,7 +298,8 @@ export function checkPath(index, doc, raw) {
   }
   if (pathExists(index, doc, token)) return CHECKED;
   if (repoPrefixed && /[*?]/.test(token) && pathExists(index, doc, rest.join('/'))) return CHECKED;
-  if (!index.complete && !repoPrefixed) return UNKNOWN;
+  // A repository called `docs` shares its name with a directory of many others: `docs/x.md` proves nothing then.
+  if (!index.complete && (!repoPrefixed || COMMON_DIR.test(first))) return UNKNOWN;
   if (index.isIgnored(token)) return null;
   return { kind: 'path', token, reason: 'no such file or directory' };
 }

@@ -97,6 +97,8 @@ test('without the related repositories a missing name is not judged, unless it n
   assert.deepEqual(result.findings, []);
   assert.equal(result.unchecked, 4);
   assert.deepEqual(tokens('`backend/docs/gone.md`', options), ['path:backend/docs/gone.md']);
+  // First real run: in a repository called `docs`, `docs/routes/today.md` meant a directory of another one.
+  assert.deepEqual(tokens('`docs/routes/today.md`', { complete: false, repos: [repo('docs', BACKEND)] }), []);
 });
 
 test('replayTables follows create, drop, rename and raw SQL in order and ignores rollbacks', () => {
