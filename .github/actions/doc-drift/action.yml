@@ -1,0 +1,99 @@
+name: Documentation drift
+description: >-
+  Reports names in Markdown that no longer exist in the code (workflow-base#50): file paths, classes,
+  database tables, API paths and the API spec version, Java/Node majors and Liquibase changeset
+  numbers. Findings go to the job summary; the step stays green unless `fail-on-findings` is set.
+  Needs `node` and `git` on the runner. Most callers want the reusable workflow `doc-drift.yml`.
+inputs:
+  source-dir:
+    description: Checkout whose Markdown is checked.
+    required: false
+    default: ${{ github.workspace }}
+  source-repository:
+    description: owner/name of that checkout.
+    required: false
+    default: ${{ github.repository }}
+  related-repositories:
+    description: >-
+      Names (same owner, space separated) the documentation also refers to. Their default branch is
+      cloned read-only. One that cannot be read makes the check partial, never red.
+    required: false
+    default: ''
+  token:
+    description: Token with `contents:read` on the related repositories. Empty = only public ones can be read.
+    required: false
+    default: ''
+  exclude:
+    description: >-
+      More globs to skip (space separated), on top of audits/, archive/, handover/, HANDOVER.md and CHANGELOG.md.
+    required: false
+    default: ''
+  table-prefix:
+    description: Prefix of the database tables; empty turns the table rule off.
+    required: false
+    default: 'hs_'
+  openapi-file:
+    description: File name of the OpenAPI spec, looked up in all checkouts.
+    required: false
+    default: 'hotstox_api.yaml'
+  fail-on-findings:
+    description: '`true` = a finding fails the step (blocking gate).'
+    required: false
+    default: 'false'
+outputs:
+  findings:
+    description: Number of findings.
+    value: ${{ steps.drift.outputs.findings }}
+runs:
+  using: composite
+  steps:
+    - name: Clone the related repositories
+      id: related
+      shell: bash
+      env:
+        REPOSITORY: ${{ inputs.source-repository }}
+        RELATED: ${{ inputs.related-repositories }}
+        TOKEN: ${{ inputs.token }}
+        GIT_TERMINAL_PROMPT: '0'
+      run: |
+        dir="$(mktemp -d "$RUNNER_TEMP/doc-drift.XXXXXX")"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        # The token travels in the environment, not in the URL: neither argv nor .git/config keeps it.
+        if [ -n "$TOKEN" ]; then
+          basic="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+        fi
+        for name in $RELATED; do
+          [ "$name" = "${REPOSITORY#*/}" ] && continue
+          (
+            timeout 120 git clone --quiet --depth 1 "$GITHUB_SERVER_URL/${REPOSITORY%%/*}/$name.git" "$dir/$name" 2>/dev/null || {
+              rm -rf "${dir:?}/$name"
+              echo "::notice::doc-drift: no read access to $name, names that may live there are not judged."
+            }
+          ) &
+        done
+        wait
+
+    - name: Check the documentation
+      id: drift
+      shell: bash
+      env:
+        SOURCE_DIR: ${{ inputs.source-dir }}
+        SOURCE_REPOSITORY: ${{ inputs.source-repository }}
+        RELATED_DIR: ${{ steps.related.outputs.dir }}
+        EXPECTED_REPOS: ${{ inputs.related-repositories }}
+        EXCLUDE: ${{ inputs.exclude }}
+        TABLE_PREFIX: ${{ inputs.table-prefix }}
+        OPENAPI_FILE: ${{ inputs.openapi-file }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+      run: SOURCE_NAME="${SOURCE_REPOSITORY#*/}" node "$GITHUB_ACTION_PATH/drift.mjs"
+
+    - name: Remove the clones
+      if: always()
+      shell: bash
+      env:
+        DIR: ${{ steps.related.outputs.dir }}
+      run: if [ -n "$DIR" ]; then rm -rf "$DIR"; fi
