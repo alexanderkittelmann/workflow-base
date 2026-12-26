@@ -31,10 +31,10 @@ const FRONTEND = {
 };
 
 const repo = (name, files) => ({ name, files: Object.keys(files), read: (f) => files[f] });
-function check(markdown, { complete = true, repos = [repo('backend', BACKEND), repo('api', API), repo('frontend', FRONTEND)] } = {}) {
+function check(markdown, { complete = true, own = 'backend', repos = [repo('backend', BACKEND), repo('api', API), repo('frontend', FRONTEND)] } = {}) {
   const index = buildIndex(repos);
   index.complete = complete;
-  return checkDocument(index, { repo: 'backend', path: 'docs/modules/market.md' }, markdown);
+  return checkDocument(index, { repo: own, path: 'docs/modules/market.md' }, markdown);
 }
 const tokens = (markdown, options) => check(markdown, options).findings.map((f) => `${f.kind}:${f.token}`);
 
@@ -98,7 +98,7 @@ test('without the related repositories a missing name is not judged, unless it n
   assert.equal(result.unchecked, 4);
   assert.deepEqual(tokens('`backend/docs/gone.md`', options), ['path:backend/docs/gone.md']);
   // First real run: in a repository called `docs`, `docs/routes/today.md` meant a directory of another one.
-  assert.deepEqual(tokens('`docs/routes/today.md`', { complete: false, repos: [repo('docs', BACKEND)] }), []);
+  assert.deepEqual(tokens('`docs/routes/today.md`', { complete: false, own: 'docs', repos: [repo('docs', BACKEND)] }), []);
 });
 
 test('replayTables follows create, drop, rename and raw SQL in order and ignores rollbacks', () => {
