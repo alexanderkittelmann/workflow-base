@@ -37,6 +37,7 @@ Everything below is specific to **workflow-base**.
 | `.github/workflows/ci.yml` | This repo's own CI: `node --test .github/actions/*/*.test.mjs` + YAML parse of every `action.yml` / workflow + SHA-pin check (`.github/scripts/check_action_pins.py`) | -- |
 | `.github/actions/sonar-gate-tracking-issue/` | Composite action: one open issue while the `main` quality gate is red (Node, `track.mjs`) | hotstox-backend, hotstox-frontend |
 | `.github/actions/release-sanity/` | Composite action: refuse a version that is not `X.Y.Z` or not higher than the latest release / an explicit `compare-to`; `require-release` also demands a published Release (Node, `sanity.mjs`, workflow-base#43) | release / prod-bump workflows |
+| `.github/actions/heal-workspace/` | Composite action: repair a persistent self-hosted workspace directly before `actions/checkout` (root-owned leftovers, stale sparse-checkout; Bash, `heal.sh`, workflow-base#52) | hotstox-frontend |
 
 ## Versioning + release
 
