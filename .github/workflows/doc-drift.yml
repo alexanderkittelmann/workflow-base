@@ -1,0 +1,103 @@
+name: Documentation drift reusable workflow
+
+# Reports names in the caller's Markdown that no longer exist in the code (workflow-base#50). Report
+# only: findings land in the job summary, the job stays green unless `fail_on_findings` is true.
+on:
+  workflow_call:
+    inputs:
+      related_repositories:
+        description: 'Repositories of the same owner the documentation refers to (names, space separated).'
+        required: false
+        type: string
+        default: ''
+      exclude:
+        description: 'More globs to skip, space separated.'
+        required: false
+        type: string
+        default: ''
+      table_prefix:
+        description: 'Prefix of the database tables; empty turns the table rule off.'
+        required: false
+        type: string
+        default: 'hs_'
+      openapi_file:
+        description: 'File name of the OpenAPI spec.'
+        required: false
+        type: string
+        default: 'hotstox_api.yaml'
+      fail_on_findings:
+        description: 'true = findings fail the job (blocking gate).'
+        required: false
+        type: boolean
+        default: false
+      runs-on:
+        description: 'Runner labels as a JSON array string. Default keeps GitHub-hosted; pass e.g. ''["self-hosted", "build"]'' to run on a self-hosted runner.'
+        required: false
+        type: string
+        default: '["ubuntu-latest"]'
+    # A GitHub App that can read the related repositories: the job token of the caller only reads the
+    # caller itself. Without the secrets (also on Dependabot PRs) the check is partial and says so.
+    secrets:
+      APP_ID:
+        required: false
+      APP_PRIVATE_KEY:
+        required: false
+    outputs:
+      findings:
+        description: 'Number of findings.'
+        value: ${{ jobs.doc-drift.outputs.findings }}
+
+permissions:
+  contents: read
+
+jobs:
+  doc-drift:
+    name: Documentation drift (report)
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      findings: ${{ steps.drift.outputs.findings }}
+    env:
+      HAS_APP: ${{ secrets.APP_ID != '' && secrets.APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Checkout the caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+
+      # `uses: ./...` would resolve in the caller, so fetch the action at the exact commit the caller
+      # pinned this workflow to (`job.workflow_sha`; `github.workflow_sha` is the caller's own).
+      - name: Checkout this workflow's action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: workflow-base
+          sparse-checkout: .github/actions/doc-drift
+          persist-credentials: false
+
+      - name: Token for the related repositories
+        id: token
+        if: ${{ env.HAS_APP == 'true' && inputs.related_repositories != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
+      - name: Documentation drift
+        id: drift
+        uses: ./workflow-base/.github/actions/doc-drift
+        with:
+          source-dir: ${{ github.workspace }}/source
+          related-repositories: ${{ inputs.related_repositories }}
+          token: ${{ steps.token.outputs.token }}
+          exclude: ${{ inputs.exclude }}
+          table-prefix: ${{ inputs.table_prefix }}
+          openapi-file: ${{ inputs.openapi_file }}
+          fail-on-findings: ${{ inputs.fail_on_findings }}
