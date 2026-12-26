@@ -1,3 +1,2 @@
-
-# Claude Code hook scripts run under bash, also on Windows (Git Bash): keep LF.
-.claude/hooks/*.sh text eol=lf
+# Shell scripts run under bash, also on Windows (Git Bash): keep LF.
+*.sh text eol=lf

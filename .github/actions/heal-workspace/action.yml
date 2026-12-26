@@ -1,0 +1,14 @@
+name: Heal workspace
+description: >-
+  Repairs the persistent workspace of a self-hosted runner so the next
+  actions/checkout works. Takes root-owned leftovers of a cancelled container
+  back and clears a stale sparse-checkout setting. Run it directly BEFORE every
+  checkout into the workspace root. That is why it lives here and not in the
+  calling repo, where a local `./` action does not exist before the checkout.
+  Needs `docker` and `git` on the runner.
+runs:
+  using: composite
+  steps:
+    - name: Reclaim the workspace and clear a stale sparse-checkout setting
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/heal.sh"

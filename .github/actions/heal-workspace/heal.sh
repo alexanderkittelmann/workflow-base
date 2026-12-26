@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Two leftovers of an earlier job on the same persistent workspace break the next actions/checkout:
+#
+# 1. Root-owned files: a container that outlives its killed `docker run` client keeps writing as root,
+#    and checkout then dies on EACCES. The runner user is in the docker group but not a sudoer, so a
+#    throwaway container hands the files back.
+# 2. core.sparseCheckout=true in .git/config after a non-cone sparse checkout. checkout's own
+#    "sparse-checkout disable" only writes the worktree config and then drops
+#    extensions.worktreeConfig, so the stale local key wins and only the sparse paths appear.
+#
+# Ownership comes first: with a root-owned .git the second repair could not write.
+set -euo pipefail
+
+cd "$GITHUB_WORKSPACE"
+
+docker run --rm -v "$GITHUB_WORKSPACE":/work alpine:3 chown -R "$(id -u):$(id -g)" /work
+echo "Workspace belongs to $(id -un) again."
+
+if [ -d .git ]; then
+  # Exit code 5 = the key is not set, the normal case.
+  git config --local --unset-all core.sparseCheckout || [ $? -eq 5 ]
+  rm -f .git/info/sparse-checkout
+  echo "No stale sparse-checkout setting left."
+fi
