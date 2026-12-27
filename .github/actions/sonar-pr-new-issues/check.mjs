@@ -11,6 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { ServerUnavailable, cell, sonar, waitForAnalysis } from '../_lib/sonar.mjs';
 
 /**
  * Parses `git diff --unified=0` output into the changed lines per file.
@@ -74,47 +75,50 @@ export function annotation(issue, projectKey) {
   return `::error file=${escapeProperty(file)}${line},title=${escapeProperty(`Sonar ${issue.rule}`)}::${escapeData(issue.message)}`;
 }
 
-class ServerUnavailable extends Error {}
-
-async function api(path, { method = 'GET', allow404 = false } = {}) {
-  const { SONAR_HOST_URL: host, SONAR_TOKEN: token } = process.env;
-  let res;
-  try {
-    res = await fetch(`${host}${path}`, {
-      method,
-      headers: { Authorization: `Basic ${Buffer.from(`${token}:`).toString('base64')}` },
-      signal: AbortSignal.timeout(20_000),
-    });
-  } catch (e) {
-    throw new ServerUnavailable(`${method} ${path}: ${e.message}`);
+/**
+ * `files` filter values for the issue search: comma-joined paths, URL-encoded length
+ * capped so the request line stays far below the server's and any proxy's limit.
+ * Files the PR only deleted lines from are left out: no issue there can count.
+ * `null` (= no filter) when a path contains a comma, which the parameter cannot express.
+ */
+export function fileFilters(changed, maxLength = 4000) {
+  const paths = [...changed].filter(([, file]) => file.added || file.lines.size > 0).map(([path]) => path);
+  if (paths.some((path) => path.includes(','))) return [null];
+  const filters = [];
+  let length = Infinity;
+  for (const path of paths) {
+    const added = encodeURIComponent(`,${path}`).length;
+    if (length + added > maxLength) {
+      filters.push(path);
+      length = added;
+    } else {
+      filters[filters.length - 1] += `,${path}`;
+      length += added;
+    }
   }
-  if (allow404 && res.status === 404) return null;
-  if (res.status >= 500) throw new ServerUnavailable(`${method} ${path}: HTTP ${res.status}`);
-  if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status} ${await res.text()}`);
-  const text = await res.text();
-  return text ? JSON.parse(text) : {};
+  return filters;
 }
 
-async function waitForAnalysis(projectKey, revision, waitSeconds, pollSeconds) {
-  const deadline = Date.now() + waitSeconds * 1000;
-  while (Date.now() < deadline) {
-    // 404 until the compute engine has created the scratch project.
-    const page = await api(`/api/project_analyses/search?project=${encodeURIComponent(projectKey)}&ps=5`, { allow404: true });
-    const hit = page?.analyses?.find((a) => a.revision === revision);
-    if (hit) return hit.key;
-    console.log(`Waiting for SonarQube to process the analysis of ${revision}...`);
-    await new Promise((r) => setTimeout(r, pollSeconds * 1000));
-  }
-  return null;
-}
-
-async function fetchOpenIssues(projectKey) {
+/**
+ * Open issues of the files the PR changed. The scratch project holds a full analysis,
+ * and the server refuses to page past 10,000 results, so asking for everything would
+ * red every PR of a large enough repo. `files` rather than one component key per file:
+ * the server rejects a component list that mixes main and test files. `files` is an
+ * internal parameter; a server that dropped it would ignore it and return every issue,
+ * which `selectNewIssues` still filters correctly.
+ */
+export async function fetchOpenIssues(projectKey, changed) {
   const issues = [];
-  for (let p = 1; ; p++) {
-    const page = await api(`/api/issues/search?componentKeys=${encodeURIComponent(projectKey)}&resolved=false&ps=500&p=${p}`);
-    issues.push(...page.issues);
-    if (issues.length >= page.paging.total || page.issues.length === 0) return issues;
+  for (const files of fileFilters(changed)) {
+    const filter = files === null ? '' : `&files=${encodeURIComponent(files)}`;
+    for (let p = 1, seen = 0; ; p++) {
+      const page = await sonar(`/api/issues/search?componentKeys=${encodeURIComponent(projectKey)}${filter}&resolved=false&ps=500&p=${p}`);
+      issues.push(...page.issues);
+      seen += page.issues.length;
+      if (seen >= page.paging.total || page.issues.length === 0) break;
+    }
   }
+  return issues;
 }
 
 function changedLines() {
@@ -146,21 +150,21 @@ async function main() {
     return 1;
   }
 
-  const found = selectNewIssues(await fetchOpenIssues(projectKey), changed, projectKey);
+  const found = selectNewIssues(await fetchOpenIssues(projectKey, changed), changed, projectKey);
   for (const issue of found) console.log(annotation(issue, projectKey));
 
   if (found.length === 0) {
     console.log('No Sonar issues on changed lines.');
     summary('### Sonar PR check\nNo Sonar issues on changed lines.');
   } else {
-    const rows = found.map((i) => `| \`${i.rule}\` | \`${i.component.slice(projectKey.length + 1)}${i.line ? `:${i.line}` : ''}\` | ${i.message.replace(/\|/g, '\\|')} |`);
+    const rows = found.map((i) => `| \`${i.rule}\` | \`${cell(i.component.slice(projectKey.length + 1))}${i.line ? `:${i.line}` : ''}\` | ${cell(i.message)} |`);
     summary(['### Sonar PR check', `${found.length} Sonar issue(s) on changed lines.`, '', '| Rule | Location | Message |', '|---|---|---|', ...rows].join('\n'));
     console.log(`::error title=Sonar PR check::${found.length} Sonar issue(s) on changed lines -- see the annotations.`);
   }
 
   if (process.env.DELETE_PROJECT === 'true') {
     try {
-      await api(`/api/projects/delete?project=${encodeURIComponent(projectKey)}`, { method: 'POST' });
+      await sonar(`/api/projects/delete?project=${encodeURIComponent(projectKey)}`, { method: 'POST' });
     } catch (e) {
       console.log(`::warning title=Sonar PR check::Could not delete the scratch project ${projectKey}: ${e.message}`);
     }

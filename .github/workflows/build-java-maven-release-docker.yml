@@ -125,14 +125,24 @@ jobs:
       - name: Checkout main branch
         run: git checkout main
 
+      # The token reaches git through a credential helper that exists only in this
+      # step's environment (workflow-base#47). Neither `-Dpassword` nor a
+      # settings.xml server would do: the release plugin turns both into
+      # `git push https://<user>:<token>@github.com/...`, and command lines are
+      # readable by every process on the shared self-hosted runner. The empty
+      # first helper drops any helper configured on the runner. The credentials
+      # actions/checkout persists are not enough either: they are bound to the
+      # workspace's .git, while `release:perform` clones into target/checkout.
       - name: Prepare release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mvn --batch-mode release:prepare -DreleaseVersion=${{ inputs.release_tag }} -Dusername=$GITHUB_ACTOR -Dpassword=$GITHUB_TOKEN
-
-      - name: get-pom-version
-        id: pom-version
-        run: echo "version=$(mvn -q -Dexec.executable=echo -Dexec.args='${project.version}' --non-recursive exec:exec)" >> $GITHUB_ENV
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=${GITHUB_TOKEN}"; }; f'
+        run: mvn --batch-mode release:prepare -DreleaseVersion=${{ inputs.release_tag }}
 
       # Optional self-hosted-registry auth (infra#364 Phase C). No-op unless the
       # caller passes `docker_registry`, so ghcr-only callers are unaffected.
@@ -208,7 +218,7 @@ jobs:
       - name: Build Docker image
         working-directory: ./
         env:
-          GITHUB_ACTOR: ${{ secrets.GIT_PACKAGES_USER }}
+          GITHUB_OWNER: ${{ github.repository_owner }}
           GIT_PACKAGE_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REGISTRY: ${{ env.REGISTRY }}
           ACTUAL_TAG: ${{ inputs.release_tag }}
@@ -218,8 +228,12 @@ jobs:
           # Always push the release image to ghcr.io (the cold DR anchor). The
           # login writes into the same job-scoped DOCKER_CONFIG the auth step
           # created for Nexus, so buildx below can push to both in one shot.
-          docker login ghcr.io/$GITHUB_ACTOR -u=$GITHUB_ACTOR -p=$GIT_PACKAGE_PASSWORD
-          ghcr_image="ghcr.io/$GITHUB_ACTOR/${{ inputs.docker_image_name }}"
+          printf '%s' "$GIT_PACKAGE_PASSWORD" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # The namespace is the repo owner, never $GITHUB_ACTOR: that is whoever
+          # created the release, and `ghcr.io/claude-ak[bot]/...` is an invalid
+          # reference that fails here, after release:prepare has already used up
+          # the version number (workflow-base#47).
+          ghcr_image="ghcr.io/$GITHUB_OWNER/${{ inputs.docker_image_name }}"
           tags=(-t "${ghcr_image}:${ACTUAL_TAG}" -t "${ghcr_image}:latest")
           if [ -n "${NEXUS_REGISTRY:-}" ]; then
             # ADDITIONALLY push to the in-cluster Nexus (infra#364 Phase C) so prod
@@ -259,4 +273,11 @@ jobs:
       - name: Perform release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mvn --batch-mode release:perform -Dusername=$GITHUB_ACTOR -Dpassword=$GITHUB_TOKEN -Darguments="-Dmaven.test.skip=true"
+          # Credential helper: see "Prepare release".
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=${GITHUB_TOKEN}"; }; f'
+        run: mvn --batch-mode release:perform -Darguments="-Dmaven.test.skip=true"

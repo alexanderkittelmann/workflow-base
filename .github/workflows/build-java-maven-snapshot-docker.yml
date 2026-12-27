@@ -48,19 +48,28 @@ on:
         required: false
         type: string
         default: 'hotstox-runner'
-      # Sonar runs on push:main ONLY -> the self-hosted SonarQube Community Build
-      # (BE#696 / hotstox-frontend#1053). The former hybrid routing (v1.3.0) also
-      # analysed PRs on SonarCloud, but SonarCloud's free-tier LOC cap is exceeded
-      # org-wide across `akindustries` (summed over every project), so its PR
-      # analysis fails permanently ("Number of lines exceeded") and cannot be
-      # recovered per-PR. Pre-merge gating now lives in the Maven build
-      # (`mvn verify` -> tests + `jacoco:check`); the self-hosted main scan remains
-      # the full, uncapped analysis and feeds IDE SonarLint connected mode.
-      # Community Build has no branch mode, so main is the only branch it analyses
-      # anyway. (This drops the v1.3.0 SonarCloud PR path -- `sonar_host_url_pr` /
-      # `sonar_organization` inputs + the `SONAR_TOKEN_SONARCLOUD` secret are gone.)
+      # Buildx target platforms, same input as in the release workflow. Default is
+      # multi-arch as before; pass 'linux/amd64' when runner and cluster are both
+      # amd64, which skips the arm64 leg under QEMU.
+      docker_platforms:
+        required: false
+        type: string
+        default: 'linux/arm64,linux/amd64'
+      # Sonar: a full scan on push:main, plus an optional PR scan into a scratch
+      # project (`sonar_pr_scan` below, #28), both on the self-hosted SonarQube
+      # Community Build (BE#696 / hotstox-frontend#1053). The former hybrid
+      # routing (v1.3.0) analysed PRs on SonarCloud, but SonarCloud's free-tier
+      # LOC cap is exceeded org-wide across `akindustries` (summed over every
+      # project), so its PR analysis fails permanently ("Number of lines
+      # exceeded") and cannot be recovered per-PR. Pre-merge gating is the Maven
+      # build (`mvn verify` -> tests + `jacoco:check`) and, if enabled, the PR
+      # scan; the self-hosted main scan remains the full, uncapped analysis and
+      # feeds IDE SonarLint connected mode. Community Build has no branch mode,
+      # hence the scratch project for PRs. (The v1.3.0 SonarCloud PR path --
+      # `sonar_host_url_pr` / `sonar_organization` inputs + the
+      # `SONAR_TOKEN_SONARCLOUD` secret -- is gone.)
       #
-      # Self-hosted host for the push:main scan -- e.g. the tailnet ingress
+      # Self-hosted host for both scans -- e.g. the tailnet ingress
       # (https://sonarqube.tail78193f.ts.net), reachable from the self-hosted
       # runner. REQUIRED with NO default deliberately: a default would be a silent
       # fallback that masks a misconfigured/unreachable self-hosted server by
@@ -88,9 +97,10 @@ on:
     secrets:
       ACCESS_TOKEN:
         required: true
-      # Self-hosted SonarQube analysis token. Sonar runs on push:main only
-      # (BE#696), so this is the only Sonar secret needed -- the SonarCloud PR
-      # token (SONAR_TOKEN_SONARCLOUD) was removed with the PR path.
+      # Self-hosted SonarQube analysis token, used by the push:main scan AND, with
+      # `sonar_pr_scan`, by same-repo PR runs, which create a scratch project (#28;
+      # needs `provisioning`). The only Sonar secret needed (BE#696) -- the
+      # SonarCloud PR token (SONAR_TOKEN_SONARCLOUD) is gone.
       SONAR_TOKEN:
         required: true
 jobs:
@@ -246,8 +256,9 @@ jobs:
       - name: Build and test
         run: $MVN clean package verify
 
-      # Self-hosted SonarQube scan -- push:main ONLY (BE#696; the SonarCloud PR
-      # path was removed). Dependabot runs don't receive secrets, so they skip too.
+      # Full SonarQube scan of push:main (BE#696). PRs use the separate scratch
+      # project scan in the next step (#28). Dependabot runs don't receive
+      # secrets, so they skip both.
       # No -Dsonar.organization: organization is a SonarCloud-only concept and the
       # self-hosted instance rejects it.
       - name: SonarQube scan
@@ -282,8 +293,8 @@ jobs:
         id: tag
         run: echo "VERSION=$(echo $GITHUB_REF | cut -d / -f 3)" >> $GITHUB_ENV
 
-      # Multi-arch Docker buildx (linux/arm64 + linux/amd64) is the most
-      # expensive stage on this workflow. PR pushes don't need a published
+      # Docker buildx (multi-arch unless `docker_platforms` narrows it) is the
+      # most expensive stage on this workflow. PR pushes don't need a published
       # image -- the maven build + tests above cover correctness. Skip the
       # Docker steps unless we're publishing from main, to save Actions
       # minutes (mirrors hotstox-frontend build-test.yml).
@@ -366,11 +377,11 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: ./
         env:
-          GITHUB_ACTOR: ${{ secrets.GIT_PACKAGES_USER }}
           GITHUB_OWNER: ${{ github.repository_owner }}
           GIT_PACKAGE_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
           ACTUAL_TAG: ${{ env.VERSION }}
           REGISTRY: ${{ inputs.docker_registry }}
+          PLATFORMS: ${{ inputs.docker_platforms }}
         run: |
           if [ -n "${REGISTRY}" ]; then
             # Self-hosted registry (infra#338 Phase B). No `docker login` -- the
@@ -379,11 +390,11 @@ jobs:
             # No `<owner>/` segment: a self-hosted registry has no owner namespace.
             image="${REGISTRY}/${{ inputs.docker_image_name }}"
           else
-            docker login ghcr.io/$GITHUB_ACTOR -u=$GITHUB_ACTOR -p=$GIT_PACKAGE_PASSWORD
+            printf '%s' "$GIT_PACKAGE_PASSWORD" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             image="ghcr.io/$GITHUB_OWNER/${{ inputs.docker_image_name }}"
           fi
           sha_tag="sha-${GITHUB_SHA::7}"
-          docker buildx build --platform linux/arm64,linux/amd64 \
+          docker buildx build --platform "${PLATFORMS}" \
             -t "${image}:${ACTUAL_TAG}" \
             -t "${image}:${sha_tag}" \
             --push .

@@ -11,10 +11,14 @@
 // Node only: the self-hosted build runner has node but no jq.
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { ServerUnavailable, cell, sonar, waitForAnalysis } from '../_lib/sonar.mjs';
 
 export const MARKER = '<!-- sonar-gate-tracking-issue -->';
 export const TITLE = 'Sonar quality gate red on main';
 const MAX_ROWS = 200;
+// GitHub rejects an issue body over 65,536 characters with a 422, which would red this step exactly
+// when there is most to report. 200 rows with long paths can exceed that, so cap the length too.
+const MAX_BODY = 60_000;
 
 /** The open tracking issue among a label listing; the issues API also returns PRs. */
 export function findTrackingIssue(issues) {
@@ -28,54 +32,37 @@ export function failedConditions(projectStatus) {
     .map((c) => `${c.metricKey}=${c.actualValue} (fails when ${c.comparator} ${c.errorThreshold})`);
 }
 
-function cell(value) {
-  return String(value).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
-}
-
-export function renderBody({ host, projectKey, revision, repo, serverUrl, runId, conditions, issues }) {
+/** Issue body; `issues` may be the first page only, `total` is the count on the server. */
+export function renderBody({ host, projectKey, revision, repo, serverUrl, runId, conditions, issues, total = issues.length }) {
   const file = (i) => i.component.slice(projectKey.length + 1);
   const rows = issues.slice(0, MAX_ROWS).map((i) => {
     const where = `${file(i)}${i.line ? `:${i.line}` : ''}`;
     const link = `${host}/project/issues?id=${encodeURIComponent(projectKey)}&open=${encodeURIComponent(i.key)}`;
     return `| \`${i.rule}\` | \`${cell(where)}\` | ${cell(i.message)} | [open](${link}) |`;
   });
-  const more = issues.length > MAX_ROWS ? [``, `_...and ${issues.length - MAX_ROWS} more, see the dashboard._`] : [];
-  return [
-    MARKER,
-    `The SonarQube quality gate of \`${projectKey}\` is **red** on the default branch.`,
-    '',
-    `- Commit: ${serverUrl}/${repo}/commit/${revision}`,
-    `- Run: ${serverUrl}/${repo}/actions/runs/${runId}`,
-    `- Dashboard: ${host}/dashboard?id=${encodeURIComponent(projectKey)}`,
-    `- Failed conditions: ${conditions.length ? conditions.map((c) => `\`${c}\``).join(', ') : 'see the dashboard'}`,
-    '',
-    `### Open findings on new code (${issues.length})`,
-    '',
-    ...(issues.length
-      ? ['| Rule | Location | Message | Sonar |', '|---|---|---|---|', ...rows, ...more]
-      : ['_No open issue on new code; the gate fails on another condition (coverage, duplication, hotspots)._']),
-    '',
-    'Updated on every red push to the default branch; closed automatically by the next green gate.',
-  ].join('\n');
-}
-
-class ServerUnavailable extends Error {}
-
-async function sonar(path, { allow404 = false } = {}) {
-  const { SONAR_HOST_URL: host, SONAR_TOKEN: token } = process.env;
-  let res;
-  try {
-    res = await fetch(`${host}${path}`, {
-      headers: { Authorization: `Basic ${Buffer.from(`${token}:`).toString('base64')}` },
-      signal: AbortSignal.timeout(20_000),
-    });
-  } catch (e) {
-    throw new ServerUnavailable(`GET ${path}: ${e.message}`);
-  }
-  if (allow404 && res.status === 404) return null;
-  if (res.status >= 500) throw new ServerUnavailable(`GET ${path}: HTTP ${res.status}`);
-  if (!res.ok) throw new Error(`GET ${path}: HTTP ${res.status} ${await res.text()}`);
-  return res.json();
+  const render = (shown) => {
+    const more = total > shown.length ? ['', `_...and ${total - shown.length} more, see the dashboard._`] : [];
+    return [
+      MARKER,
+      `The SonarQube quality gate of \`${projectKey}\` is **red** on the default branch.`,
+      '',
+      `- Commit: ${serverUrl}/${repo}/commit/${revision}`,
+      `- Run: ${serverUrl}/${repo}/actions/runs/${runId}`,
+      `- Dashboard: ${host}/dashboard?id=${encodeURIComponent(projectKey)}`,
+      `- Failed conditions: ${conditions.length ? conditions.map((c) => `\`${c}\``).join(', ') : 'see the dashboard'}`,
+      '',
+      `### Open findings on new code (${total})`,
+      '',
+      ...(total
+        ? ['| Rule | Location | Message | Sonar |', '|---|---|---|---|', ...shown, ...more]
+        : ['_No open issue on new code; the gate fails on another condition (coverage, duplication, hotspots)._']),
+      '',
+      'Updated on every red push to the default branch; closed automatically by the next green gate.',
+    ].join('\n');
+  };
+  let shown = rows;
+  while (shown.length && render(shown).length > MAX_BODY) shown = shown.slice(0, -1);
+  return render(shown);
 }
 
 async function github(path, { method = 'GET', body, token = process.env.GH_TOKEN, allow = [] } = {}) {
@@ -102,27 +89,12 @@ async function graphql(query, variables) {
   return res.data;
 }
 
-async function waitForAnalysis(projectKey, revision, waitSeconds, pollSeconds) {
-  const deadline = Date.now() + waitSeconds * 1000;
-  while (Date.now() < deadline) {
-    const page = await sonar(`/api/project_analyses/search?project=${encodeURIComponent(projectKey)}&ps=5`, { allow404: true });
-    const hit = page?.analyses?.find((a) => a.revision === revision);
-    if (hit) return hit.key;
-    console.log(`Waiting for SonarQube to process the analysis of ${revision}...`);
-    await new Promise((r) => setTimeout(r, pollSeconds * 1000));
-  }
-  return null;
-}
-
-async function newCodeIssues(projectKey) {
-  const issues = [];
-  for (let p = 1; ; p++) {
-    const page = await sonar(
-      `/api/issues/search?componentKeys=${encodeURIComponent(projectKey)}&inNewCodePeriod=true&resolved=false&ps=500&p=${p}`,
-    );
-    issues.push(...page.issues);
-    if (issues.length >= page.paging.total || page.issues.length === 0) return issues;
-  }
+/** The first MAX_ROWS new-code issues (the body shows no more) and how many there are in total. */
+export async function newCodeIssues(projectKey) {
+  const page = await sonar(
+    `/api/issues/search?componentKeys=${encodeURIComponent(projectKey)}&inNewCodePeriod=true&resolved=false&ps=${MAX_ROWS}`,
+  );
+  return { issues: page.issues, total: page.paging.total };
 }
 
 async function addToProject(issueNodeId) {
@@ -194,7 +166,7 @@ async function main() {
     serverUrl: env.GITHUB_SERVER_URL || 'https://github.com',
     runId: env.GITHUB_RUN_ID,
     conditions: failedConditions(projectStatus),
-    issues: await newCodeIssues(projectKey),
+    ...(await newCodeIssues(projectKey)),
   });
 
   if (existing) {
