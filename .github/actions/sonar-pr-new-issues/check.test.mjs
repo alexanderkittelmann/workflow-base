@@ -1,7 +1,7 @@
 // Run: node --test .github/actions/sonar-pr-new-issues/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { annotation, parseChangedLines, selectNewIssues } from './check.mjs';
+import { annotation, fetchOpenIssues, fileFilters, parseChangedLines, selectNewIssues } from './check.mjs';
 
 const DIFF = `diff --git a/src/A.java b/src/A.java
 index 1..2 100644
@@ -60,4 +60,43 @@ test('keeps only issues on changed lines, file-level issues only for added files
 test('escapes annotation properties and data', () => {
   const line = annotation({ component: 'k:src/a,b.java', line: 3, rule: 'java:S2', message: '50% off\nnext' }, 'k');
   assert.equal(line, '::error file=src/a%2Cb.java,line=3,title=Sonar java%3AS2::50%25 off%0Anext');
+});
+
+const modified = (...lines) => ({ added: false, lines: new Set(lines) });
+
+test('fileFilters packs paths into bounded chunks and skips files without new lines', () => {
+  const changed = new Map([['src/A.java', modified(1)], ['src/Del.java', modified()], ['src/Empty.java', { added: true, lines: new Set() }]]);
+  assert.deepEqual(fileFilters(changed), ['src/A.java,src/Empty.java']);
+  assert.deepEqual(fileFilters(new Map()), []);
+
+  const many = new Map(Array.from({ length: 300 }, (_, n) => [`src/main/java/pkg/File${n}.java`, modified(1)]));
+  const filters = fileFilters(many);
+  assert.ok(filters.length > 1);
+  assert.ok(filters.every((f) => encodeURIComponent(f).length <= 4000));
+  assert.deepEqual(filters.flatMap((f) => f.split(',')), [...many.keys()]);
+});
+
+test('fileFilters falls back to no filter for a path with a comma', () => {
+  assert.deepEqual(fileFilters(new Map([['a,b.ts', modified(1)], ['c.ts', modified(1)]])), [null]);
+});
+
+test('fetchOpenIssues pages every chunk on its own', async (t) => {
+  // 150 paths of ~40 encoded characters: two chunks; the first has two pages.
+  const changed = new Map(Array.from({ length: 150 }, (_, n) => [`src/main/java/File${n}.java`, modified(1)]));
+  const filters = fileFilters(changed);
+  assert.equal(filters.length, 2);
+  const fetched = t.mock.method(globalThis, 'fetch', async (url) => {
+    const q = new URL(url).searchParams;
+    const first = q.get('files') === filters[0];
+    return Response.json({ issues: [{ key: `${first ? 'a' : 'b'}${q.get('p')}` }], paging: { total: first ? 2 : 1 } });
+  });
+  process.env.SONAR_HOST_URL = 'https://sonar.example';
+  assert.deepEqual((await fetchOpenIssues('k-pr-1', changed)).map((i) => i.key), ['a1', 'a2', 'b1']);
+  assert.equal(fetched.mock.callCount(), 3);
+});
+
+test('fetchOpenIssues asks nothing when the PR adds no line', async (t) => {
+  const fetched = t.mock.method(globalThis, 'fetch', async () => assert.fail('no request expected'));
+  assert.deepEqual(await fetchOpenIssues('k-pr-1', new Map([['a.ts', modified()]])), []);
+  assert.equal(fetched.mock.callCount(), 0);
 });

@@ -1,7 +1,7 @@
 // Run: node --test .github/actions/sonar-gate-tracking-issue/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MARKER, failedConditions, findTrackingIssue, renderBody } from './track.mjs';
+import { MARKER, failedConditions, findTrackingIssue, newCodeIssues, renderBody } from './track.mjs';
 
 const BASE = {
   host: 'https://sonar.example',
@@ -59,4 +59,24 @@ test('renderBody explains a red gate without issues and caps long lists', () => 
   const body = renderBody({ ...BASE, conditions: [], issues: many });
   assert.equal(body.split('\n').filter((l) => l.startsWith('| `r`')).length, 200);
   assert.match(body, /and 5 more/);
+});
+
+test('renderBody stays under the GitHub body limit and counts every hidden finding', () => {
+  const long = Array.from({ length: 200 }, (_, n) => ({
+    key: `K${n}`, rule: 'r', component: `org_repo:${'src/main/java/'.repeat(12)}A.java`, line: 1, message: 'm'.repeat(200),
+  }));
+  const body = renderBody({ ...BASE, conditions: [], issues: long, total: 750 });
+  assert.ok(body.length <= 60_000, `${body.length}`);
+  const rows = body.split('\n').filter((l) => l.startsWith('| `r`')).length;
+  assert.ok(rows > 100 && rows < 200, `${rows}`);
+  assert.match(body, /Open findings on new code \(750\)/);
+  assert.match(body, new RegExp(`and ${750 - rows} more`));
+  assert.match(body, /closed automatically by the next green gate\.$/);
+});
+
+test('newCodeIssues asks for one page and takes the total from the server', async (t) => {
+  const fetched = t.mock.method(globalThis, 'fetch', async () => Response.json({ issues: [{ key: 'K' }], paging: { total: 12_345 } }));
+  assert.deepEqual(await newCodeIssues('org_repo'), { issues: [{ key: 'K' }], total: 12_345 });
+  assert.equal(fetched.mock.callCount(), 1);
+  assert.match(fetched.mock.calls[0].arguments[0], /componentKeys=org_repo&inNewCodePeriod=true&resolved=false&ps=200$/);
 });
