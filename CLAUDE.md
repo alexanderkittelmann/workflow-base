@@ -37,6 +37,7 @@ Everything below is specific to **workflow-base**.
 | `.github/workflows/ci.yml` | This repo's own CI: `node --test .github/actions/*/*.test.mjs` + YAML parse of every `action.yml` / workflow + SHA-pin check (`.github/scripts/check_action_pins.py`) | -- |
 | `.github/actions/sonar-gate-tracking-issue/` | Composite action: one open issue while the `main` quality gate is red (Node, `track.mjs`) | hotstox-backend, hotstox-frontend |
 | `.github/actions/release-sanity/` | Composite action: refuse a version that is not `X.Y.Z` or not higher than the latest release / an explicit `compare-to`; `require-release` also demands a published Release (Node, `sanity.mjs`, workflow-base#43) | release / prod-bump workflows |
+| `.github/actions/commit-tested/` | Composite action: did a commit already pass a given job of a push run on `main`? Any doubt is `false`, it never fails (Node, `tested.mjs`, workflow-base#56) | the release workflow above |
 | `.github/actions/heal-workspace/` | Composite action: repair a persistent self-hosted workspace directly before `actions/checkout` (root-owned leftovers, stale sparse-checkout; Bash, `heal.sh`, workflow-base#52) | hotstox-frontend |
 | `.github/workflows/doc-drift.yml` + `.github/actions/doc-drift/` | Reusable workflow + composite action: report names in Markdown that no longer exist in the code (paths, classes, tables, API paths, versions); job summary only, red only with `fail-on-findings` (Node, `drift.mjs`, workflow-base#50) | docs, hotstox-backend |
 
@@ -49,6 +50,16 @@ Everything below is specific to **workflow-base**.
 - Release: merge to `main`, then `gh release create vX.Y.Z --target main --generate-notes` (tags `main` HEAD).
   Dependabot then opens the pin bump in each caller.
 
+## Release workflow: optional checks (v2.6.0, off by default)
+
+- `check_version: true` runs `release-sanity` before `release:prepare` commits and tags (workflow-base#48).
+- `tested_by_workflow` + `tested_by_job` skip the tests in "Prepare release" when exactly the checked-out commit passed
+  that job on `main` and the whole run was green (workflow-base#56). Red, running, missing or unreadable: the tests run.
+  The job name is the full one from the run page (`<caller job> / <job>`); a rename silently brings the tests back.
+- The job asks for `actions: read`. A caller that sets `permissions` itself must grant it, or GitHub does not start the run.
+- A reusable workflow cannot `uses: ./...` its own actions (that resolves in the caller): check this repo out at
+  `job.workflow_sha` first, as this workflow and `doc-drift.yml` do.
+
 ## Sonar (self-hosted SonarQube Community Build, infra#597)
 
 - `push:main`: full scan into `<sonar_project_key>` on `sonar_host_url_main`.
@@ -57,7 +68,8 @@ Everything below is specific to **workflow-base**.
   into a **scratch project `<key>-pr-<N>`** (analysis pinned to the merge commit via `sonar.scm.revision`). The
   workflow exposes `sonar_pr_project_key`; the caller runs `sonar-pr-new-issues` on it in its own job, which
   waits for the analysis, keeps only issues on lines changed by the merge commit (`git diff HEAD^1 HEAD`,
-  so it needs `fetch-depth: 2`), annotates them, fails the job, and deletes the scratch project.
+  so it needs `fetch-depth: 2`), annotates them, fails the job, and always deletes the scratch project, also when the
+  check itself fails (workflow-base#49); so re-run all jobs, not only this one.
   Server unreachable -> warning, never a red PR. The token needs `scan` + `provisioning` (+ project admin to
   delete; a failed delete is only a warning).
 - **Red gate on `main` -> tracking issue (workflow-base#30).** `sonar-gate-tracking-issue` waits for the analysis of
