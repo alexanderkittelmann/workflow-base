@@ -1,0 +1,49 @@
+name: Commit tested
+description: >-
+  Tells whether a commit already passed a job of a push run on the main branch (workflow-base#56),
+  so a release can skip repeating the same tests. Answers `true` only when every push run of
+  `workflow` for that commit succeeded and `job` itself ran and succeeded. Everything else (red,
+  running, missing, not readable) is `false` with the reason in the log; the action never fails.
+  Needs `node` on the runner and a token with `actions` read access.
+inputs:
+  workflow:
+    description: File name of the workflow that tests the main branch, e.g. build-snapshot.yml.
+    required: true
+  job:
+    description: >-
+      Full name of the job that runs the tests, as the run page shows it. A job of a reusable
+      workflow is "<caller job> / <job>".
+    required: true
+  sha:
+    description: Full commit SHA to look up.
+    required: true
+  branch:
+    description: Branch whose push runs count.
+    required: false
+    default: main
+  repository:
+    description: owner/name of the repository the runs belong to.
+    required: false
+    default: ${{ github.repository }}
+  github-token:
+    description: Token that can read the workflow runs of `repository`.
+    required: false
+    default: ${{ github.token }}
+outputs:
+  tested:
+    description: '`true` when the commit is proven green, else `false`.'
+    value: ${{ steps.lookup.outputs.tested }}
+runs:
+  using: composite
+  steps:
+    - name: Look up the run
+      id: lookup
+      shell: bash
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+        JOB: ${{ inputs.job }}
+        SHA: ${{ inputs.sha }}
+        BRANCH: ${{ inputs.branch }}
+        REPOSITORY: ${{ inputs.repository }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: node "$GITHUB_ACTION_PATH/tested.mjs"
