@@ -1,7 +1,7 @@
 // Run: node --test .github/actions/sonar-pr-new-issues/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { annotation, fetchOpenIssues, fileFilters, parseChangedLines, selectNewIssues } from './check.mjs';
+import { annotation, fetchOpenIssues, fileFilters, parseChangedLines, selectNewIssues, withCleanup } from './check.mjs';
 
 const DIFF = `diff --git a/src/A.java b/src/A.java
 index 1..2 100644
@@ -99,4 +99,31 @@ test('fetchOpenIssues asks nothing when the PR adds no line', async (t) => {
   const fetched = t.mock.method(globalThis, 'fetch', async () => assert.fail('no request expected'));
   assert.deepEqual(await fetchOpenIssues('k-pr-1', new Map([['a.ts', modified()]])), []);
   assert.equal(fetched.mock.callCount(), 0);
+});
+
+test('withCleanup deletes the scratch project on success, failure and error', async (t) => {
+  process.env.SONAR_HOST_URL = 'https://sonar.example';
+  const fetched = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  assert.equal(await withCleanup('k-pr-1', true, async () => 0), 0);
+  assert.equal(await withCleanup('k-pr-1', true, async () => 1), 1);
+  await assert.rejects(withCleanup('k-pr-1', true, async () => { throw new Error('boom'); }), /boom/);
+  assert.deepEqual(
+    fetched.mock.calls.map(({ arguments: [url, { method }] }) => `${method} ${url}`),
+    Array(3).fill('POST https://sonar.example/api/projects/delete?project=k-pr-1'),
+  );
+});
+
+test('withCleanup keeps the project when deleting is off', async (t) => {
+  const fetched = t.mock.method(globalThis, 'fetch', async () => assert.fail('no request expected'));
+  assert.equal(await withCleanup('k', false, async () => 1), 1);
+  assert.equal(fetched.mock.callCount(), 0);
+});
+
+test('withCleanup: a failed delete neither hides the error of the check nor changes its result', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('no', { status: 403 }));
+  const log = t.mock.method(console, 'log', () => {});
+  await assert.rejects(withCleanup('k-pr-1', true, async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(await withCleanup('k-pr-1', true, async () => 0), 0);
+  assert.equal(log.mock.callCount(), 2);
+  assert.match(log.mock.calls[0].arguments[0], /^::warning .*Could not delete the scratch project k-pr-1/);
 });

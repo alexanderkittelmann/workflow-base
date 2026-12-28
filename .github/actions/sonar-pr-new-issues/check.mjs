@@ -139,14 +139,39 @@ function summary(markdown) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 }
 
+/**
+ * Runs `check` and deletes the scratch project afterwards, also when the check failed or
+ * threw (workflow-base#49): nothing else ever removes it. A failed delete is a warning and
+ * never replaces the result or the error of the check.
+ */
+export async function withCleanup(projectKey, enabled, check) {
+  try {
+    return await check();
+  } finally {
+    if (enabled) {
+      try {
+        // 404: the scan never created the project, so there is nothing to clean up.
+        await sonar(`/api/projects/delete?project=${encodeURIComponent(projectKey)}`, { method: 'POST', allow404: true });
+      } catch (e) {
+        console.log(`::warning title=Sonar PR check::Could not delete the scratch project ${projectKey}: ${escapeData(e.message)}`);
+      }
+    }
+  }
+}
+
 async function main() {
-  const { SONAR_HOST_URL: host, SONAR_PROJECT_KEY: projectKey, REVISION: revision } = process.env;
   if (!process.env.SONAR_TOKEN) throw new Error('SONAR_TOKEN is empty');
+  const { SONAR_PROJECT_KEY: projectKey, DELETE_PROJECT: deleteProject } = process.env;
+  return withCleanup(projectKey, deleteProject === 'true', () => checkPullRequest(projectKey));
+}
+
+async function checkPullRequest(projectKey) {
+  const { SONAR_HOST_URL: host, REVISION: revision } = process.env;
   const changed = changedLines();
 
   const analysis = await waitForAnalysis(projectKey, revision, Number(process.env.WAIT_SECONDS), Number(process.env.POLL_SECONDS));
   if (!analysis) {
-    console.log(`::error title=Sonar PR check::No SonarQube analysis of ${revision} in ${projectKey} -- did the PR scan step fail? ${host}/dashboard?id=${projectKey}`);
+    console.log(`::error title=Sonar PR check::No SonarQube analysis of ${revision} in ${projectKey} -- did the PR scan step fail? Re-run all jobs, not only this one: the scratch project is deleted. ${host}/dashboard?id=${projectKey}`);
     return 1;
   }
 
@@ -162,13 +187,6 @@ async function main() {
     console.log(`::error title=Sonar PR check::${found.length} Sonar issue(s) on changed lines -- see the annotations.`);
   }
 
-  if (process.env.DELETE_PROJECT === 'true') {
-    try {
-      await sonar(`/api/projects/delete?project=${encodeURIComponent(projectKey)}`, { method: 'POST' });
-    } catch (e) {
-      console.log(`::warning title=Sonar PR check::Could not delete the scratch project ${projectKey}: ${e.message}`);
-    }
-  }
   return found.length === 0 ? 0 : 1;
 }
 
