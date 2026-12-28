@@ -5,15 +5,14 @@ Read at session start, update at session end. Format + rules: `docs/HotStox/CLAU
 
 ---
 
-## In flight — checked 2026-12-27 against GitHub
+## In flight — checked 2026-12-28 against GitHub
 
-Latest release: **v2.4.0**. Do not copy the callers' pins here; read them from their workflows.
+Latest release: **v2.5.0**. Do not copy the callers' pins here; read them from their workflows.
 
-- **workflow-base#47** (branch `claude/47-audit-p100`): audit findings P100. **Next:** merge, release as v2.5.0, bump
-  the pins in hotstox-backend + hotstox-frontend. Then in hotstox-backend: set `docker_platforms: 'linux/amd64'` in
-  `build-snapshot.yml`, and after the first release on the new pin drop the "cut releases as a human" exception from
-  its `CLAUDE.md` (and from `CLAUDE-shared.md`).
+- **workflow-base#48, #49, #56** (one PR, branch `claude/56-release-skip-tests`): **Next:** merge, release as v2.6.0,
+  bump the pins in hotstox-backend + hotstox-frontend. hotstox-backend `build-release.yml` then sets
+  `check_version: true`, `tested_by_workflow: 'build-snapshot.yml'` and
+  `tested_by_job: 'build-snapshot / build-java-maven-snapshot'`. Watch the first backend release after that: the log
+  of "Tests already green on main?" names the run, "Prepare release" is much shorter.
 - **PR #45** (Dependabot, setup-node 7.2.0): bumps the SHA in `ci.yml` but leaves its wrong comment `# v6`. **Next:**
   after it is merged, correct the comment to `# v7.2.0`.
-- Ideas, not started: **#48** (`release-sanity` before `release:prepare`), **#49** (delete the Sonar scratch project in
-  a `finally`).
