@@ -21,7 +21,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 const git = (...args) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
 
 // The stub records its arguments and the sparse setting it finds, which shows the order of the repairs.
-const heal = (dockerExit = 0) => {
+const heal = (dockerExit = 0, containerUser = undefined) => {
   const docker = join(root, 'bin', 'docker');
   writeFileSync(
     docker,
@@ -29,9 +29,11 @@ const heal = (dockerExit = 0) => {
       `git config --local core.sparseCheckout > ../sparse-at-chown 2>/dev/null\nexit ${dockerExit}\n`,
   );
   chmodSync(docker, 0o755);
+  const { CI_CONTAINER_USER: _, ...env } = process.env;
+  if (containerUser !== undefined) env.CI_CONTAINER_USER = containerUser;
   return spawnSync('bash', [script], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: join(root, 'bin') + delimiter + process.env.PATH, GITHUB_WORKSPACE: workspace },
+    env: { ...env, PATH: join(root, 'bin') + delimiter + process.env.PATH, GITHUB_WORKSPACE: workspace },
   });
 };
 
@@ -82,9 +84,16 @@ test('hands the workspace back to the runner user before it touches .git', () =>
   assert.deepEqual(args.slice(0, 3), ['run', '--rm', '-v']);
   assert.match(args[3], /work space:\/work$/);
   assert.deepEqual(args.slice(4, 7), ['alpine:3', 'chown', '-R']);
-  assert.match(args[7], /^\d+:\d+$/);
+  const id = (flag) => execFileSync('bash', ['-c', `id ${flag}`], { encoding: 'utf8' }).trim();
+  assert.equal(args[7], `${id('-u')}:${id('-g')}`);
   assert.equal(args[8], '/work');
   assert.equal(readFileSync(join(root, 'sparse-at-chown'), 'utf8').trim(), 'true');
+});
+
+test('hands the workspace to CI_CONTAINER_USER when the runner sets it (rootless Docker)', () => {
+  assert.equal(heal(0, '4711:4712').status, 0);
+  const args = readFileSync(join(root, 'docker-args'), 'utf8').trim().split('\n');
+  assert.deepEqual(args.slice(5), ['chown', '-R', '4711:4712', '/work']);
 });
 
 test('passes on a clean clone and on the empty workspace of a first run', () => {

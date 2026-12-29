@@ -8,12 +8,15 @@
 #    "sparse-checkout disable" only writes the worktree config and then drops
 #    extensions.worktreeConfig, so the stale local key wins and only the sparse paths appear.
 #
+# CI_CONTAINER_USER is set to 0:0 on a runner with rootless Docker: there container uid 0 is the runner user, and
+# `id -u` would hand the files to a sub-uid the runner cannot touch. Unset = the runner's own uid and gid.
+#
 # Ownership comes first: with a root-owned .git the second repair could not write.
 set -euo pipefail
 
 cd "$GITHUB_WORKSPACE"
 
-docker run --rm -v "$GITHUB_WORKSPACE":/work alpine:3 chown -R "$(id -u):$(id -g)" /work
+docker run --rm -v "$GITHUB_WORKSPACE":/work alpine:3 chown -R "${CI_CONTAINER_USER:-$(id -u):$(id -g)}" /work
 echo "Workspace belongs to $(id -un) again."
 
 if [ -d .git ]; then
