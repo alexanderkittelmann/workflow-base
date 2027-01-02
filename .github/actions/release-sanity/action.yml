@@ -8,7 +8,7 @@ description: >-
   `node` on the runner and a token that can read the repository's releases.
 inputs:
   version:
-    description: The version to check (X.Y.Z, an optional leading v is fine).
+    description: The version to check (X.Y.Z, an optional leading v is fine unless `allow-v` is `false`).
     required: true
   repository:
     description: owner/name whose releases are the baseline.
@@ -28,6 +28,10 @@ inputs:
     description: '`true` = accept a version that is not higher than the baseline (a deliberate rollback).'
     required: false
     default: 'false'
+  allow-v:
+    description: '`false` = refuse a leading v, for a caller that uses the version text as it is (workflow-base#60).'
+    required: false
+    default: 'true'
   github-token:
     description: Token that can read the releases of `repository` (another private repo needs a PAT or an app token).
     required: false
@@ -48,5 +52,6 @@ runs:
         COMPARE_TO: ${{ inputs.compare-to }}
         REQUIRE_RELEASE: ${{ inputs.require-release }}
         ALLOW_LOWER: ${{ inputs.allow-lower }}
+        ALLOW_V: ${{ inputs.allow-v }}
         GH_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/sanity.mjs"

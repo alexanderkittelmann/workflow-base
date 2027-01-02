@@ -52,13 +52,14 @@ on:
         type: string
         default: 'hotstox-runner'
       check_version:
-        description: 'true = refuse a release_tag that is not plain X.Y.Z or not higher than the latest release, before anything is tagged (workflow-base#48).'
+        description: 'true = refuse a release_tag that is not plain X.Y.Z (no leading v) or not higher than the latest release, before anything is tagged (workflow-base#48).'
         required: false
         type: boolean
         default: false
       # Skip the tests in "Prepare release" when the exact commit being released already
       # passed them on `main` (workflow-base#56). Both inputs are needed; empty (the
-      # default) always tests. Any doubt -- red, running, missing or unreadable -- tests.
+      # default) always tests. Any doubt -- red, missing or unreadable -- tests. A run that is
+      # still going gets `tested_wait_minutes` to finish first (workflow-base#60).
       tested_by_workflow:
         description: 'File name of the workflow that tests `main`, e.g. build-snapshot.yml.'
         required: false
@@ -69,6 +70,11 @@ on:
         required: false
         type: string
         default: ''
+      tested_wait_minutes:
+        description: 'How long to wait for a `main` run that is still queued or running before testing here. 0 = do not wait. The job keeps its runner meanwhile, so the run on `main` needs another one.'
+        required: false
+        type: number
+        default: 20
     secrets:
       ACCESS_TOKEN:
         required: true
@@ -109,6 +115,8 @@ jobs:
         uses: ./.workflow-base/.github/actions/release-sanity
         with:
           version: ${{ inputs.release_tag }}
+          # The text becomes the Maven version and the image tag as it is.
+          allow-v: 'false'
 
       # The commit this job checked out, not `github.sha`: `main` may have moved on since the
       # release was created, and release:prepare builds what is checked out.
@@ -124,6 +132,7 @@ jobs:
           workflow: ${{ inputs.tested_by_workflow }}
           job: ${{ inputs.tested_by_job }}
           sha: ${{ steps.head.outputs.sha }}
+          wait-minutes: ${{ inputs.tested_wait_minutes }}
 
       # Keep them out of the Docker build context (the whole workspace).
       - name: Remove this workflow's actions

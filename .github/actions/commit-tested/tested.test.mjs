@@ -80,3 +80,50 @@ test('refuses incomplete questions without asking the API', async (t) => {
   assert.equal((await lookUp({ ...ASK, workflow: '' })).tested, false);
   assert.equal((await lookUp({ ...ASK, sha: 'main' })).tested, false);
 });
+
+/** Answers the run list with one state after the other (the last one stays); jobs as in `api`. */
+function sequence(t, ...answers) {
+  let asked = 0;
+  return t.mock.method(globalThis, 'fetch', async (url) => {
+    const answer = answers[Math.min(asked, answers.length - 1)];
+    if (new URL(url).pathname.endsWith('/jobs')) return Response.json({ jobs: answer.jobs ?? [GREEN] });
+    asked += 1;
+    if (answer.down) throw new TypeError('fetch failed');
+    return Response.json({ workflow_runs: [{ ...RUN, ...answer }] });
+  });
+}
+const QUEUED = { status: 'queued', conclusion: null, jobs: [] };
+const RUNNING = { status: 'in_progress', conclusion: null, jobs: [{ name: JOB, status: 'in_progress', conclusion: null }] };
+const WAIT = { ...ASK, waitMinutes: 1, pollSeconds: 0 };
+
+test('waits for a queued or running run and takes its result', async (t) => {
+  sequence(t, QUEUED, RUNNING, {});
+  assert.equal((await lookUp(WAIT)).tested, true);
+  t.mock.restoreAll();
+  sequence(t, RUNNING, { conclusion: 'failure' });
+  const red = await lookUp(WAIT);
+  assert.equal(red.tested, false);
+  assert.match(red.reason, /"failure"/);
+});
+
+test('an unreadable answer during the wait does not end it', async (t) => {
+  sequence(t, RUNNING, { down: true }, {});
+  assert.equal((await lookUp(WAIT)).tested, true);
+});
+
+test('does not wait for a run whose test job already failed', async (t) => {
+  const fetched = sequence(t, { ...RUNNING, jobs: [{ ...GREEN, conclusion: 'failure' }] });
+  assert.match((await lookUp(WAIT)).reason, /is "failure"/);
+  assert.equal(fetched.mock.callCount(), 2);
+});
+
+test('the wait is bounded, and off by default', async (t) => {
+  sequence(t, RUNNING);
+  const late = await lookUp({ ...ASK, waitMinutes: 0.002, pollSeconds: 0.02 });
+  assert.equal(late.tested, false);
+  assert.match(late.reason, /"in_progress"/);
+  t.mock.restoreAll();
+  const fetched = sequence(t, RUNNING, {});
+  assert.equal((await lookUp(ASK)).tested, false);
+  assert.equal(fetched.mock.callCount(), 2);
+});

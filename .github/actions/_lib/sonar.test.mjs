@@ -52,6 +52,21 @@ test('waitForAnalysis polls past a 404 until the revision shows up, and gives up
   assert.equal(await waitForAnalysis('k', 'new', 0, 0), null);
 });
 
+test('waitForAnalysis retries an outage and reports it only when it lasts until the deadline', async () => {
+  respond(new Error('timeout'), { status: 503 }, { body: '{"analyses":[{"key":"B","revision":"new"}]}' });
+  assert.equal(await waitForAnalysis('k', 'new', 5, 0), 'B');
+  assert.equal(calls.length, 3);
+
+  globalThis.fetch = async () => new Response('', { status: 503 });
+  await assert.rejects(waitForAnalysis('k', 'new', 0.1, 0.02), ServerUnavailable);
+});
+
+test('waitForAnalysis does not retry a client error', async () => {
+  respond({ status: 401, body: 'no' });
+  await assert.rejects(waitForAnalysis('k', 'new', 5, 0), /HTTP 401/);
+  assert.equal(calls.length, 1);
+});
+
 test('cell escapes pipes and line breaks', () => {
   assert.equal(cell('a | b\r\nc\nd'), 'a \\| b c d');
 });

@@ -83,7 +83,9 @@ test('hands the workspace back to the runner user before it touches .git', () =>
   const args = readFileSync(join(root, 'docker-args'), 'utf8').trim().split('\n');
   assert.deepEqual(args.slice(0, 3), ['run', '--rm', '-v']);
   assert.match(args[3], /work space:\/work$/);
-  assert.deepEqual(args.slice(4, 7), ['alpine:3', 'chown', '-R']);
+  // By digest: a tag can be moved to other code.
+  assert.match(args[4], /^alpine:[\d.]+@sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(args.slice(5, 7), ['chown', '-R']);
   const id = (flag) => execFileSync('bash', ['-c', `id ${flag}`], { encoding: 'utf8' }).trim();
   assert.equal(args[7], `${id('-u')}:${id('-g')}`);
   assert.equal(args[8], '/work');

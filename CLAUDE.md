@@ -37,7 +37,7 @@ Everything below is specific to **workflow-base**.
 | `.github/workflows/ci.yml` | This repo's own CI: `node --test .github/actions/*/*.test.mjs` + YAML parse of every `action.yml` / workflow + SHA-pin check (`.github/scripts/check_action_pins.py`) | -- |
 | `.github/actions/sonar-gate-tracking-issue/` | Composite action: one open issue while the `main` quality gate is red (Node, `track.mjs`) | hotstox-backend, hotstox-frontend |
 | `.github/actions/release-sanity/` | Composite action: refuse a version that is not `X.Y.Z` or not higher than the latest release / an explicit `compare-to`; `require-release` also demands a published Release (Node, `sanity.mjs`, workflow-base#43) | release / prod-bump workflows |
-| `.github/actions/commit-tested/` | Composite action: did a commit already pass a given job of a push run on `main`? Any doubt is `false`, it never fails (Node, `tested.mjs`, workflow-base#56) | the release workflow above |
+| `.github/actions/commit-tested/` | Composite action: did a commit already pass a given job of a push run on `main`? Any doubt is `false`, it never fails; `wait-minutes` waits for a run that is still going (Node, `tested.mjs`, workflow-base#56/#60) | the release workflow above |
 | `.github/actions/heal-workspace/` | Composite action: repair a persistent self-hosted workspace directly before `actions/checkout` (root-owned leftovers, stale sparse-checkout; Bash, `heal.sh`, workflow-base#52) | hotstox-frontend |
 | `.github/workflows/doc-drift.yml` + `.github/actions/doc-drift/` | Reusable workflow + composite action: report names in Markdown that no longer exist in the code (paths, classes, tables, API paths, versions); job summary only, red only with `fail-on-findings` (Node, `drift.mjs`, workflow-base#50) | docs, hotstox-backend |
 
@@ -52,9 +52,12 @@ Everything below is specific to **workflow-base**.
 
 ## Release workflow: optional checks (v2.6.0, off by default)
 
-- `check_version: true` runs `release-sanity` before `release:prepare` commits and tags (workflow-base#48).
+- `check_version: true` runs `release-sanity` before `release:prepare` commits and tags (workflow-base#48). It refuses a
+  leading `v` (`allow-v: 'false'`, workflow-base#60); other callers of `release-sanity` still accept one.
 - `tested_by_workflow` + `tested_by_job` skip the tests in "Prepare release" when exactly the checked-out commit passed
-  that job on `main` and the whole run was green (workflow-base#56). Red, running, missing or unreadable: the tests run.
+  that job on `main` and the whole run was green (workflow-base#56). Red, missing or unreadable: the tests run.
+  A run that is still going gets `tested_wait_minutes` (default 20) to finish, then the tests run here (workflow-base#60).
+  The release job holds its runner while it waits, so a caller with a single runner sets 0.
   The job name is the full one from the run page (`<caller job> / <job>`); a rename silently brings the tests back.
 - The job asks for `actions: read`. A caller that sets `permissions` itself must grant it, or GitHub does not start the run.
 - A reusable workflow cannot `uses: ./...` its own actions (that resolves in the caller): check this repo out at
@@ -70,7 +73,7 @@ Everything below is specific to **workflow-base**.
   waits for the analysis, keeps only issues on lines changed by the merge commit (`git diff HEAD^1 HEAD`,
   so it needs `fetch-depth: 2`), annotates them, fails the job, and always deletes the scratch project, also when the
   check itself fails (workflow-base#49); so re-run all jobs, not only this one.
-  Server unreachable -> warning, never a red PR. The token needs `scan` + `provisioning` (+ project admin to
+  Server unreachable until `wait-seconds` is over -> warning, never a red PR. The token needs `scan` + `provisioning` (+ project admin to
   delete; a failed delete is only a warning).
 - **Red gate on `main` -> tracking issue (workflow-base#30).** `sonar-gate-tracking-issue` waits for the analysis of
   the pushed commit, reads its gate and keeps ONE open issue (label `sonar-gate`, found by an HTML marker in the
@@ -92,6 +95,7 @@ Everything below is specific to **workflow-base**.
   tag or branch, only local `./` paths are exempt). The comment must name the version the SHA really is:
   Dependabot leaves a wrong one (`# v6` on a v7 SHA) untouched when it bumps the SHA. Resolve a tag with
   `git ls-remote --tags https://github.com/<owner>/<repo>` (annotated tag: take the `^{}` line).
+- An image in a script (`heal.sh`) is pinned `name:X.Y.Z@sha256:...`; neither the pin check nor Dependabot sees it.
 - Self-hosted build runner: `node`, `mvn`, `docker` are on PATH; **no `jq`** (parse JSON in Node).
 - Comments in workflows explain the *why* (outages, runner quirks); keep that density.
 
