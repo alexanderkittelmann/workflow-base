@@ -1,6 +1,7 @@
 // Run: node --test .github/actions/release-sanity/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { compareVersions, hasRelease, highestRelease, judge, parseVersion } from './sanity.mjs';
 
 const RELEASES = [
@@ -72,4 +73,19 @@ test('judge with require-release refuses a bare tag', () => {
 
 test('judge passes the first release of a repository', () => {
   assert.deepEqual(judge({ version: '0.1.0', releases: [] }), { ok: true, baseline: null, errors: [] });
+});
+
+test('judge refuses a leading v only when the caller asks for it', () => {
+  const ask = { version: 'v8.71.0', releases: RELEASES };
+  assert.equal(judge(ask).ok, true);
+  const strict = judge({ ...ask, allowV: false });
+  assert.equal(strict.ok, false);
+  assert.match(strict.errors[0], /leading v/);
+  assert.equal(judge({ ...ask, version: '8.71.0', allowV: false }).ok, true);
+});
+
+test('the release workflow refuses the leading v', () => {
+  const workflow = readFileSync(new URL('../../workflows/build-java-maven-release-docker.yml', import.meta.url), 'utf8');
+  const step = workflow.split('/release-sanity')[1].split('- name:')[0];
+  assert.match(step, /allow-v: 'false'/);
 });

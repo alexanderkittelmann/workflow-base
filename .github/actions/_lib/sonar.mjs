@@ -27,17 +27,30 @@ export async function sonar(path, { method = 'GET', allow404 = false } = {}) {
   return text ? JSON.parse(text) : {};
 }
 
-/** Key of the analysis of `revision`, or `null` when none appeared within `waitSeconds`. */
+/**
+ * Key of the analysis of `revision`, or `null` when none appeared within `waitSeconds`. An outage is
+ * retried until then (workflow-base#60): callers end green on `ServerUnavailable`, so one dropped
+ * request would skip the whole check. It is thrown only when the last request still failed.
+ */
 export async function waitForAnalysis(projectKey, revision, waitSeconds, pollSeconds) {
   const deadline = Date.now() + waitSeconds * 1000;
+  let outage = null;
   while (Date.now() < deadline) {
     // 404 until the compute engine has created the project (a PR's scratch project is new).
-    const page = await sonar(`/api/project_analyses/search?project=${encodeURIComponent(projectKey)}&ps=5`, { allow404: true });
-    const hit = page?.analyses?.find((a) => a.revision === revision);
-    if (hit) return hit.key;
-    console.log(`Waiting for SonarQube to process the analysis of ${revision}...`);
+    try {
+      const page = await sonar(`/api/project_analyses/search?project=${encodeURIComponent(projectKey)}&ps=5`, { allow404: true });
+      const hit = page?.analyses?.find((a) => a.revision === revision);
+      if (hit) return hit.key;
+      outage = null;
+      console.log(`Waiting for SonarQube to process the analysis of ${revision}...`);
+    } catch (e) {
+      if (!(e instanceof ServerUnavailable)) throw e;
+      outage = e;
+      console.log(`SonarQube unreachable, trying again: ${e.message}`);
+    }
     await new Promise((r) => setTimeout(r, pollSeconds * 1000));
   }
+  if (outage) throw outage;
   return null;
 }
 

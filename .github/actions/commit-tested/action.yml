@@ -3,7 +3,8 @@ description: >-
   Tells whether a commit already passed a job of a push run on the main branch (workflow-base#56),
   so a release can skip repeating the same tests. Answers `true` only when every push run of
   `workflow` for that commit succeeded and `job` itself ran and succeeded. Everything else (red,
-  running, missing, not readable) is `false` with the reason in the log; the action never fails.
+  missing, not readable) is `false` with the reason in the log; the action never fails. A run that is
+  still going is `false` too, unless `wait-minutes` allows waiting for it (workflow-base#60).
   Needs `node` on the runner and a token with `actions` read access.
 inputs:
   workflow:
@@ -21,6 +22,16 @@ inputs:
     description: Branch whose push runs count.
     required: false
     default: main
+  wait-minutes:
+    description: >-
+      How long to wait for a push run that is still queued or running. 0 = do not wait. Afterwards
+      a run that is still going counts as not tested.
+    required: false
+    default: '0'
+  poll-seconds:
+    description: Poll interval while waiting.
+    required: false
+    default: '30'
   repository:
     description: owner/name of the repository the runs belong to.
     required: false
@@ -45,5 +56,7 @@ runs:
         SHA: ${{ inputs.sha }}
         BRANCH: ${{ inputs.branch }}
         REPOSITORY: ${{ inputs.repository }}
+        WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        POLL_SECONDS: ${{ inputs.poll-seconds }}
         GH_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/tested.mjs"

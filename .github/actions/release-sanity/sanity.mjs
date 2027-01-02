@@ -8,8 +8,11 @@
 // `REQUIRE_RELEASE=true` additionally demands that `VERSION` has a published GitHub
 // Release, so a bare or transient tag is not enough.
 //
+// `ALLOW_V=false` refuses the leading `v`, for a caller that uses the text as it is: the release
+// workflow makes it the Maven version and the image tag (workflow-base#60).
+//
 // Env (set by action.yml): VERSION, REPOSITORY, COMPARE_TO, REQUIRE_RELEASE,
-// ALLOW_LOWER, GH_TOKEN; GITHUB_API_URL / GITHUB_OUTPUT from the runner.
+// ALLOW_LOWER, ALLOW_V, GH_TOKEN; GITHUB_API_URL / GITHUB_OUTPUT from the runner.
 // Node only: the self-hosted build runner has node but no jq.
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -56,10 +59,13 @@ export function hasRelease(releases, version) {
  * The verdict: `{ ok, baseline, errors }`. `releases` is every release of the repository,
  * `compareTo` an optional explicit baseline.
  */
-export function judge({ version, releases, compareTo = '', requireRelease = false, allowLower = false }) {
+export function judge({ version, releases, compareTo = '', requireRelease = false, allowLower = false, allowV = true }) {
   const parsed = parseVersion(version);
   if (!parsed) {
     return { ok: false, baseline: null, errors: [`"${version}" is not a plain X.Y.Z version.`] };
+  }
+  if (!allowV && !/^\d/.test(version)) {
+    return { ok: false, baseline: null, errors: [`"${version}" is not a plain X.Y.Z version: leave out the leading v.`] };
   }
   const errors = [];
   const baseline = compareTo.trim() || highestRelease(releases, version);
@@ -102,6 +108,7 @@ async function main() {
     compareTo: env.COMPARE_TO ?? '',
     requireRelease: env.REQUIRE_RELEASE === 'true',
     allowLower: env.ALLOW_LOWER === 'true',
+    allowV: env.ALLOW_V !== 'false',
   });
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `baseline=${verdict.baseline ?? ''}\n`);
   if (!verdict.ok) {
